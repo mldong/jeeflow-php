@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Jeeflow\Core\Handler;
 
+use Jeeflow\Core\Handler\Builtin\FormPostAssignmentHandler;
+use Jeeflow\Core\Handler\Builtin\TaskPostAssigneeHandler;
 use Jeeflow\Core\Spi\AssignmentHandlerInterface;
 
 /**
@@ -17,6 +19,13 @@ class AssignmentHandlerRegistry
 {
     /** @var array<string, AssignmentHandlerInterface> */
     private array $handlers = [];
+
+    /** issues/259 两枚岗位处理器开箱即注册；存量 handler 仍由集成方按原方式登记。 */
+    public function __construct()
+    {
+        $this->register(TaskPostAssigneeHandler::REGISTRATION_NAME, new TaskPostAssigneeHandler());
+        $this->register(FormPostAssignmentHandler::REGISTRATION_NAME, new FormPostAssignmentHandler());
+    }
 
     public function register(string $name, AssignmentHandlerInterface $handler): void
     {
