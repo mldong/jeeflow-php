@@ -139,8 +139,8 @@ class HandlerRegistryTest extends TestCase
     {
         $registry = new HandlerRegistry();
         $all = $registry->listHandlers();
-        // 13 内置 AssignmentHandler + 1 内置 ActionPermissionProvider 默认件（issues/29／hub issues/248）
-        $this->assertCount(14, $all);
+        // 13 内置 AssignmentHandler + 6 内置 CandidateHandler + 1 内置 ActionPermissionProvider 默认件
+        $this->assertCount(20, $all);
     }
 
     public function testBuiltInActionPermissionMeta(): void
@@ -166,30 +166,30 @@ class HandlerRegistryTest extends TestCase
         $registry->register($custom);
 
         $handlers = $registry->listHandlers('AssignmentHandler');
-        $this->assertCount(14, $handlers); // 13 内置 + 1 自定义
+        $this->assertCount(14, $handlers); // 13 内置 AssignmentHandler + 1 自定义
     }
 
     public function testListHandlerTypes(): void
     {
         $registry = new HandlerRegistry();
-        $this->assertSame(['AssignmentHandler', 'ActionPermissionProvider'], $registry->listHandlerTypes(),
-            '内置 13 条 AssignmentHandler + 1 条 ActionPermissionProvider（issues/248/259）⇒ 两类型（首次注册序）');
+        $this->assertSame(['AssignmentHandler', 'CandidateHandler', 'ActionPermissionProvider'], $registry->listHandlerTypes(),
+            '内置 13 条 AssignmentHandler + 6 条 CandidateHandler + 1 条 ActionPermissionProvider（issues/248/259/260）');
 
         $registry->register(new HandlerMeta('CandidateHandler', 'com.example.CandidateProvider', '候选人提供者', 1));
         $this->assertSame(
-            ['AssignmentHandler', 'ActionPermissionProvider', 'CandidateHandler'],
+            ['AssignmentHandler', 'CandidateHandler', 'ActionPermissionProvider'],
             $registry->listHandlerTypes(),
-            '显式注册类型入场（对齐 Java 参考口径）'
+            '显式注册已有类型不改变首次注册序'
         );
 
         $registry->register(new HandlerMeta('AssignmentHandler', 'com.custom.MyHandler', '自定义处理器', 100));
         $this->assertSame(
-            ['AssignmentHandler', 'ActionPermissionProvider', 'CandidateHandler'],
+            ['AssignmentHandler', 'CandidateHandler', 'ActionPermissionProvider'],
             $registry->listHandlerTypes(),
             '同类型多枚 ⇒ 去重不重复'
         );
         $this->assertCount(
-            1,
+            7,
             $registry->listHandlers('CandidateHandler'),
             '与 listHandlers 同口径：类型在场 ⟺ 该类型下有清单项'
         );

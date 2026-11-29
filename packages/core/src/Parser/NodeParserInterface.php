@@ -37,6 +37,8 @@ interface NodeParserInterface
     public const EXT_FIELD_CANDIDATE_USERS_KEY = 'candidateUsers';
     public const EXT_FIELD_CANDIDATE_GROUPS_KEY = 'candidateGroups';
     public const EXT_FIELD_CANDIDATE_HANDLER_KEY = 'candidateHandler';
+    public const EXT_FIELD_CANDIDATE_POSTS_KEY = 'candidatePosts';
+    public const EXT_FIELD_CANDIDATE_DEPT_IDS_KEY = 'candidateDeptIds';
     public const EXT_FIELD_COUNTERSIGN_TYPE_KEY = 'countersignType';
     public const EXT_FIELD_COUNTERSIGN_COMPLETION_CONDITION_KEY = 'countersignCompletionCondition';
     // 记录类（自定义）节点 properties 四键（spec 02-flow-definition.md §6；键名逐字对齐

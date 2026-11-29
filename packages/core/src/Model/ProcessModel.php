@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Jeeflow\Core\Model;
 
+use Jeeflow\Core\Execution;
+use Jeeflow\Core\Handler\Builtin\CandidateSupport;
+use Jeeflow\Core\Handler\Builtin\GlobalCandidateHandler;
+use Jeeflow\Core\Handler\CandidateHandlerRegistry;
 use Jeeflow\Core\ServiceContext;
-use Jeeflow\Core\Spi\OrgUserProviderInterface;
+use Jeeflow\Core\Spi\CandidateHandlerInterface;
 
 /**
  * 流程模型 —— 整个流程定义的顶层对象
@@ -122,39 +126,72 @@ class ProcessModel extends BaseModel
     }
 
     /**
-     * 获取下一个任务节点的候选人（对齐 Java ProcessModel#getNextTaskModelCandidates）
+     * 获取下一个任务节点的候选人（对齐 Java ProcessModel#getNextTaskModelCandidates）。
      *
-     * ① candidateUsers —— 逗号分隔 userId，直接作为候选人；
-     * ② candidateGroups —— 逗号分隔角色标识，OrgUserProviderInterface::findByRole 取人（未注册跳过，与 Java 一致）。
+     * 每个目标任务依次合并：全局 CandidateHandler 实例、节点 candidateHandler、
+     * 默认 candidateUsers／candidateGroups；最终按用户 ID 首次顺序去重。
      *
      * @return string[] 去重后的 actorId 列表
      */
-    public function getNextTaskModelCandidates(string $nodeName): array
+    public function getNextTaskModelCandidates(string $nodeName, ?Execution $execution = null): array
     {
         $result = [];
         foreach ($this->getNextTaskModels($nodeName) as $tm) {
-            $candidateUsers = $tm->getCandidateUsers();
-            if ($candidateUsers !== null && $candidateUsers !== '') {
-                foreach (explode(',', $candidateUsers) as $userId) {
-                    $uid = trim($userId);
-                    if ($uid !== '') $result[] = $uid;
-                }
-            }
-            $candidateGroups = $tm->getCandidateGroups();
-            if ($candidateGroups !== null && $candidateGroups !== '') {
-                $orgProvider = ServiceContext::find(OrgUserProviderInterface::class);
-                if ($orgProvider instanceof OrgUserProviderInterface) {
-                    foreach (explode(',', $candidateGroups) as $roleCode) {
-                        $rc = trim($roleCode);
-                        if ($rc === '') continue;
-                        foreach ($orgProvider->findByRole($rc) as $uid) {
-                            if ($uid !== null && $uid !== '') $result[] = $uid;
-                        }
-                    }
-                }
+            $result = array_merge($result, $this->getCandidates($tm, $execution));
+        }
+        return CandidateSupport::normalizeIds($result);
+    }
+
+    /** @return string[] */
+    public function getCandidates(TaskModel $taskModel, ?Execution $execution = null): array
+    {
+        $registry = ServiceContext::find(CandidateHandlerRegistry::class);
+        if (!$registry instanceof CandidateHandlerRegistry) {
+            $registry = new CandidateHandlerRegistry();
+        }
+
+        $result = [];
+        foreach ($registry->globalHandlers() as $handler) {
+            $result = array_merge($result, $this->invokeCandidateHandler($handler, $taskModel, $execution));
+        }
+
+        $handlerName = trim((string) ($taskModel->getCandidateHandler() ?? ''));
+        if ($handlerName !== '') {
+            $handler = $registry->resolve($handlerName);
+            if ($handler !== null) {
+                $result = array_merge($result, $this->invokeCandidateHandler($handler, $taskModel, $execution));
             }
         }
-        return array_values(array_unique($result));
+
+        // 默认用户＋角色并集始终保留；选择 candidateHandler 不清空其他候选源。
+        $result = array_merge($result, (new GlobalCandidateHandler())->handle($taskModel));
+        return CandidateSupport::normalizeIds($result);
+    }
+
+    /** @return string[] */
+    private function invokeCandidateHandler(
+        CandidateHandlerInterface $handler,
+        TaskModel $taskModel,
+        ?Execution $execution
+    ): array {
+        $previous = $execution?->getNodeModel();
+        if ($execution !== null) {
+            $execution->setNodeModel($taskModel);
+        }
+        try {
+            // 旧 handler 只声明一个参数时只传 TaskModel；新 handler 声明可选第二参时才传 Execution。
+            $method = new \ReflectionMethod($handler, 'handle');
+            $candidates = $method->getNumberOfParameters() > 1
+                ? $handler->handle($taskModel, $execution)
+                : $handler->handle($taskModel);
+            return CandidateSupport::normalizeIds($candidates);
+        } catch (\Throwable) {
+            return [];
+        } finally {
+            if ($execution !== null) {
+                $execution->setNodeModel($previous);
+            }
+        }
     }
 
     // ── Getters/Setters ──

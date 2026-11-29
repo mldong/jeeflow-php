@@ -80,23 +80,27 @@ class CreateTaskHandler implements HandlerInterface
      */
     private function resolveActors(Execution $execution): array
     {
-        $actors = [];
-        $args = $execution->getArgs();
-
-        // 1. 动态指定下一节点处理人优先（issues/142 B 批 · spec 06 §2.11 表第三行）：
-        //    逗号串与数组**两形同判据**，且必须复用 §2.10 那一枚单点。旧形状是本仓的第三、第四把
-        //    手写尺子（数组臂与串臂各写一份 trim／丢空／去重），与门面腿、两仓写侧迟早分叉；
-        //    外层那个 (string) 强转在入参是数组时还会撞 PHP 的 Array to string conversion 警告，
-        //    靠【转出来是非空串】侥幸走进数组臂——那是运气不是设计。
-        //    单点已含四件：逐元素 trim → 空串/纯空白/null 丢弃 → 同次调用折叠（严格比较，
-        //    '0' 与 '00' 是两个不同的人）→ 两形同一入口。
-        $byVar = CcActorUtil::normalizeActors($args->get(FlowConst::NEXT_NODE_OPERATOR));
+        // 1. 动态指定下一节点处理人优先（issues/142 B 批 · spec 06 §2.11 表第三行）。
+        $byVar = CcActorUtil::normalizeActors($execution->getArgs()->get(FlowConst::NEXT_NODE_OPERATOR));
         if ($byVar !== []) {
             return $byVar;
         }
+        return self::resolveDefaultActors($this->taskModel, $execution);
+    }
+
+    /**
+     * 默认参与者解析纯函数：固定 assignee 优先，为空时才走 assignmentHandler。
+     * SameAsAssigneeCandidateHandler 复用本方法，因此不会读取 tf_nextNodeOperator。
+     *
+     * @return string[]
+     */
+    public static function resolveDefaultActors(TaskModel $taskModel, Execution $execution): array
+    {
+        $actors = [];
+        $args = $execution->getArgs();
 
         // 2. 固定指派 assignee
-        $assignee = $this->taskModel->getAssignee();
+        $assignee = $taskModel->getAssignee();
         if ($assignee !== '') {
             foreach (explode(',', $assignee) as $raw) {
                 $token = trim($raw);
@@ -122,12 +126,12 @@ class CreateTaskHandler implements HandlerInterface
             }
         }
 
-        // 3. 动态指派处理器 assignmentHandler（actors 为空时才生效，对齐 Java L120-140）
+        // 3. 动态指派处理器 assignmentHandler（actors 为空时才生效，对齐 Java）
         if ($actors === []) {
-            $handlerName = $this->taskModel->getAssignmentHandler();
+            $handlerName = $taskModel->getAssignmentHandler();
             if ($handlerName !== '') {
                 $registry = ServiceContext::find(AssignmentHandlerRegistry::class);
-                if ($registry !== null) {
+                if ($registry instanceof AssignmentHandlerRegistry) {
                     $handler = $registry->resolve($handlerName);
                     if ($handler !== null) {
                         $result = $handler->assign($execution);

@@ -94,20 +94,31 @@ class TaskModel extends NodeModel
 
     // ── 便捷字段（从 ext 中读取） ──
 
-    public function getCandidateUsers(): ?string
+    public function getCandidateUsers(): mixed
     {
-        return $this->ext->getStr('candidateUsers') ?: null;
+        return $this->ext->get('candidateUsers');
     }
 
-    public function getCandidateGroups(): ?string
+    public function getCandidateGroups(): mixed
     {
-        return $this->ext->getStr('candidateGroups') ?: null;
+        return $this->ext->get('candidateGroups');
+    }
+
+    public function getCandidatePosts(): mixed
+    {
+        return $this->ext->get('candidatePosts');
+    }
+
+    public function getCandidateDeptIds(): mixed
+    {
+        return $this->ext->get('candidateDeptIds');
     }
 
     public function getCandidateHandler(): ?string
     {
         if ($this->candidateHandler !== '') return $this->candidateHandler;
-        return $this->ext->getStr('candidateHandler') ?: null;
+        $value = $this->ext->get('candidateHandler');
+        return $value === null ? null : (string) $value;
     }
 
     // ── Getters/Setters ──

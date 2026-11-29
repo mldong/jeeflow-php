@@ -16,6 +16,8 @@ use Jeeflow\Core\Enum\ProcessTaskState;
 use Jeeflow\Core\Enum\SubmitType;
 use Jeeflow\Core\Event\ProcessEvent;
 use Jeeflow\Core\Event\ProcessPublisher;
+use Jeeflow\Core\Execution;
+use Jeeflow\Core\Handler\Builtin\CandidateSupport;
 use Jeeflow\Core\JeeflowEngine;
 use Jeeflow\Core\JeeflowException;
 use Jeeflow\Core\Model\DecisionModel;
@@ -1242,9 +1244,9 @@ class JeeflowFacade
     /**
      * 候选用户分页（对齐 Java JeeflowFacade#candidatePage）
      *
-     * 优先从流程定义解析下一任务节点候选（candidateUsers/candidateGroups），
-     * 命中则逐个映射用户信息（UserSearchProviderInterface 优先，其次 UserProviderInterface，兜底原样）；
-     * 未命中则走 UserSearchProviderInterface::page 用户分页搜索（未配置明确报错）。
+     * 从流程定义解析下一任务节点候选；命中时逐个映射用户信息。
+     * 未配置任何候选源才回退 UserSearchProviderInterface::page；
+     * 已配置但解析为空（含 Provider 缺失／单条失败）返回空页，绝不放开为全量用户。
      */
     private function candidatePage(array $args): array
     {
@@ -1258,9 +1260,26 @@ class JeeflowFacade
         if ($def === null) return $this->error('流程定义不存在');
 
         $candidateIds = [];
+        $nextTasks = [];
         try {
             $model = ModelParser::parse((string) ($def['content'] ?? ''));
-            $candidateIds = $model->getNextTaskModelCandidates($task->getTaskName());
+            $nextTasks = $model->getNextTaskModels($task->getTaskName());
+            $vars = $inst->getVariables()->copy();
+            $vars->setAll($args);
+            $execution = new Execution();
+            $execution->setProcessInstanceId($inst->getInstanceId());
+            $execution->setProcessTaskId($task->getTaskId());
+            $execution->setProcessInstance($inst);
+            $execution->setProcessTask($task);
+            $execution->setProcessModel($model);
+            $execution->setArgs($vars);
+            $operatorValue = $args['operator'] ?? null;
+            $operator = is_scalar($operatorValue) || $operatorValue instanceof \Stringable
+                ? trim((string) $operatorValue) : '';
+            if ($operator === '') $operator = $task->getCreateUser() ?? '';
+            if ($operator === '' && $task->getActorIds() !== []) $operator = $task->getActorIds()[0];
+            $execution->setOperator($operator);
+            $candidateIds = $model->getNextTaskModelCandidates($task->getTaskName(), $execution);
         } catch (\Throwable $ignored) {}
 
         if ($candidateIds !== []) {
@@ -1290,7 +1309,19 @@ class JeeflowFacade
             }
             return $this->pageResult(new PageResult(1, 10, count($rows), $rows));
         }
-        // 无模型候选 → 用户分页搜索（依赖 UserSearchProviderInterface）
+
+        $configured = false;
+        foreach ($nextTasks as $nextTask) {
+            if (CandidateSupport::hasCandidateSource($nextTask)) {
+                $configured = true;
+                break;
+            }
+        }
+        if ($configured) {
+            return $this->pageResult(new PageResult(1, 10, 0, []));
+        }
+
+        // 未配置候选源 → 用户分页搜索（依赖 UserSearchProviderInterface）
         if ($this->userSearchProvider === null) {
             return $this->error('未配置 UserSearchProviderInterface（用户搜索钩子）');
         }

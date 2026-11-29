@@ -70,9 +70,10 @@ class TaskNodeParser extends AbstractNodeParser
                 $ext->set($k, $v);
             }
         }
-        // 直接属性也放入 ext（candidateUsers/candidateGroups 等）
+        // 直接属性也放入 ext（candidateUsers/candidateGroups/candidatePosts/candidateDeptIds 等）
         foreach ([self::EXT_FIELD_CANDIDATE_USERS_KEY, self::EXT_FIELD_CANDIDATE_GROUPS_KEY,
-                     self::EXT_FIELD_CANDIDATE_HANDLER_KEY, self::EXT_FIELD_COUNTERSIGN_TYPE_KEY,
+                     self::EXT_FIELD_CANDIDATE_HANDLER_KEY, self::EXT_FIELD_CANDIDATE_POSTS_KEY,
+                     self::EXT_FIELD_CANDIDATE_DEPT_IDS_KEY, self::EXT_FIELD_COUNTERSIGN_TYPE_KEY,
                      self::EXT_FIELD_COUNTERSIGN_COMPLETION_CONDITION_KEY] as $key) {
             if (isset($p[$key])) {
                 $ext->set($key, $p[$key]);
