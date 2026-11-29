@@ -13,6 +13,7 @@ use Jeeflow\Core\Handler\Builtin\DeptLeaderCandidateHandler;
 use Jeeflow\Core\Handler\Builtin\DeptMainLeaderCandidateHandler;
 use Jeeflow\Core\Handler\Builtin\FormFieldCandidateHandler;
 use Jeeflow\Core\Handler\Builtin\GlobalCandidateHandler;
+use Jeeflow\Core\Handler\Builtin\OperatorAssignmentHandler;
 use Jeeflow\Core\Handler\Builtin\PostCandidateHandler;
 use Jeeflow\Core\Handler\Builtin\SameAsAssigneeCandidateHandler;
 use Jeeflow\Core\Handler\CandidateHandlerRegistry;
@@ -152,6 +153,15 @@ final class CandidateHandlerTest extends TestCase
 
         $this->assertSame(['assigned1', 'assigned2'], (new SameAsAssigneeCandidateHandler())->handle($task, $execution));
         $this->assertSame($previous, $execution->getNodeModel());
+    }
+
+    public function testSameAsAssigneeUsesBuiltinOperatorHandler(): void
+    {
+        ServiceContext::put(AssignmentHandlerRegistry::class, new AssignmentHandlerRegistry());
+        $task = $this->task([], 'review');
+        $task->setAssignmentHandler(OperatorAssignmentHandler::REGISTRATION_NAME);
+        $execution = $this->execution(FlowData::of(['tf_nextNodeOperator' => 'wrong']));
+        $this->assertSame(['applicant1'], (new SameAsAssigneeCandidateHandler())->handle($task, $execution));
     }
 
     public function testSameAsAssigneeEmptyAndFailureAreEmpty(): void
