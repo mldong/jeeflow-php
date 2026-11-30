@@ -41,7 +41,10 @@ interface ProcessExtRepositoryInterface
     /** 更新设计部署状态 */
     public function updateDesignDeployed(int|string $designId, int $isDeployed): void;
 
-    /** 按类型列出所有设计（listByType） */
+    /** 按类型列出所有设计（listByType 的**设计腿**）：返回未过滤的原始分组行。
+     *  issues/261：出口过滤（无启用定义的设计不出现、空组不建键）**不落在本方法**——
+     *  启用定义由门面侧按 name 竞选（先 state=1 再比 version），仓储只提供设计稿行。
+     *  ⚠️ PDO 腿行序 `type, create_time DESC` 是既有例外，保持不动。 */
     public function listDesignsByType(): array;
 
     // ── 委托代理 ──

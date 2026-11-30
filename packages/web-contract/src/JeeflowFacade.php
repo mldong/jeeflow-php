@@ -2629,14 +2629,48 @@ class JeeflowFacade
         return $this->ok([FlowConst::PROCESS_DEFINE_ID_KEY => $defineId]);
     }
 
+    /**
+     * 按类型分组列出流程设计（发起申请页数据契约）——不依赖框架字典。
+     * issues/261：**只返回可发起的流程**，过滤下沉在引擎出口（壳层与前端不再各写一遍）：
+     *   ① 每 name 取「state=1 的定义中 version 最大」的一条——先过滤状态、再比版本，
+     *      禁用版不参与竞选（内置版 ProcessDefineMapper.selectLastByName
+     *      `where name=? and state=1 order by version desc limit 1` 同序），
+     *      故「最新一版禁用＋更早还有启用版」回落到那个更早的启用版而不是把卡片藏掉；
+     *   ② 没有任何启用定义的设计（从未发布 / 全版被禁）⇒ 整条 item 不出现，
+     *      null 不再是 processDefineId/processDefineState 的合法出口值
+     *      （旧形状吐 null，前端只有 processDefineState !== 0 一道过滤，挡不住 null，
+     *       露出「卡片看得见、点进去 startAndExecute 必失败」的坏卡片）；
+     *   ③ 某 type 的 items 过滤后为空 ⇒ 该组 key 不出现（下面的写法只在真有 item 追加时
+     *      才建键，故不产生空组；勿改成先建空数组再填）。
+     * 出口字段名与形状不变（processDefineId/processDefineState/processDesignId/name/
+     * displayName/icon/remark/jsonObject）；map 遍历序不作契约；
+     * php 的 PDO 腿行序 create_time DESC 是既有例外，保持不动（见 PdoProcessExtRepository::listDesignsByType）。
+     */
     private function designListByType(array $args): array
     {
         $ext = $this->requireExt();
         $grouped = $ext->listDesignsByType();
+        // issues/261 ①：一次性取全量定义，按 name 建「最新启用定义」索引（先筛 state=1 再比 version）
+        $defQuery = new PageQuery(1, PHP_INT_MAX - 1);
+        $latestEnabledByName = [];
+        foreach ($this->repository->pageDefines($defQuery)->getRows() as $row) {
+            if ((int) ($row['state'] ?? 0) !== 1) {
+                continue;
+            }
+            $defName = (string) ($row['name'] ?? '');
+            $prev = $latestEnabledByName[$defName] ?? null;
+            if ($prev === null || (int) ($row['version'] ?? 0) > (int) ($prev['version'] ?? 0)) {
+                $latestEnabledByName[$defName] = $row;
+            }
+        }
         $result = [];
         foreach ($grouped as $type => $items) {
             foreach ($items as $d) {
-                $def = $this->repository->findLatestDefineByName($d['name'] ?? '');
+                $def = $latestEnabledByName[(string) ($d['name'] ?? '')] ?? null;
+                if ($def === null) {
+                    // issues/261 ②：无可发起定义 ⇒ 不出现（该组全被跳过时 ③ 空组也不建键）
+                    continue;
+                }
                 $his = $ext->findLatestDesignHis($d['id'] ?? '');
                 $result[$type][] = [
                     'processDesignId' => (string) ($d['id'] ?? ''),
@@ -2645,6 +2679,7 @@ class JeeflowFacade
                     'displayName' => $d['displayName'] ?? $d['display_name'] ?? '',
                     'icon' => $d['icon'] ?? null,
                     'remark' => $d['remark'] ?? null,
+                    // issues/261：此处 $def 恒为启用定义 ⇒ 两值恒非空、state 恒 1
                     'processDefineId' => $def['id'] ?? null,
                     'processDefineState' => $def['state'] ?? null,
                     'jsonObject' => $his !== null ? $this->parseGraph($his['content'] ?? '') : null,

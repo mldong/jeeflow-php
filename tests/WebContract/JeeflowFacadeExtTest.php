@@ -334,6 +334,17 @@ class JeeflowFacadeExtTest extends TestCase
         $bigIntId = 17769128440810003;
         $pdoLike = new PdoLikeExtRepo($bigIntId, 9000000000000000007);
         $facade = new JeeflowFacade($this->engine, $this->repo, $pdoLike);
+        // issues/261：出口只吐「有启用定义」的设计，故本用例须先给 e2e_leave 备一条启用定义。
+        // 旧形状不需要（未发布也吐，processDefineId/processDefineState 给 null）。
+        $this->repo->addDefine([
+            'id' => '9000000000000000011',
+            'name' => 'e2e_leave',
+            'displayName' => 'L3请假申请',
+            'type' => '1',
+            'state' => 1,
+            'content' => '{"name":"e2e_leave","nodes":[],"edges":[]}',
+            'version' => 0,
+        ]);
 
         // listByType 出口：displayName 必须从 snake_case display_name 读出
         $list = $facade->flow('processDesign/listByType');
@@ -344,6 +355,9 @@ class JeeflowFacadeExtTest extends TestCase
         }
         $this->assertNotNull($item, 'listByType type=1 分组缺 e2e_leave item: ' . json_encode($list['data'], JSON_UNESCAPED_UNICODE));
         $this->assertSame('L3请假申请', $item['displayName'], 'listByType 出口 displayName 必须非空（PDO snake_case display_name 行）');
+        // issues/261：出口两枚定义字段恒非空（此处定义行走 InMemory 仓，与设计行的蛇形键互不影响）
+        $this->assertSame('9000000000000000011', (string) $item['processDefineId']);
+        $this->assertSame(1, (int) $item['processDefineState']);
 
         // detail 顶层：isDeployed 必须从 snake_case is_deployed 读出为 1，displayName 非空
         $detail = $facade->flow('processDesign/detail', ['id' => (string) $bigIntId]);
@@ -354,23 +368,57 @@ class JeeflowFacadeExtTest extends TestCase
         $this->assertSame('L3请假申请', $detail['data']['jsonObject']['displayName'] ?? '', 'jsonObject.displayName 补值必须来自 display_name');
     }
 
+    /** 存一份最小可解析设计稿并发布（issues/261：listByType 只吐有启用定义的设计） */
+    private function saveAndDeploy(string $name, string $type, string $displayName): array
+    {
+        $content = json_encode([
+            'name' => $name, 'displayName' => $displayName, 'type' => 'approval',
+            'nodes' => [], 'edges' => [],
+        ], JSON_UNESCAPED_UNICODE);
+        $save = $this->facade->flow('processDesign/save',
+            ['name' => $name, 'type' => $type, 'displayName' => $displayName, 'content' => $content]);
+        $designId = (string) $save['data']['id'];
+        $deploy = $this->facade->flow('processDesign/deploy', ['id' => $designId]);
+        $this->assertEquals(0, $deploy['code'], "deploy {$name} 应成功: " . json_encode($deploy, JSON_UNESCAPED_UNICODE));
+        return [$designId, (string) $deploy['data']['processDefineId']];
+    }
+
     public function testDesignListByType(): void
     {
+        // issues/261 改判：只存设计稿、从未发布 ⇒ 出口什么都不吐。
+        // 旧期望（原样留档）：save 三枚未发布设计后直接断言
+        //   assertArrayHasKey('approval', $result['data']) / assertArrayHasKey('notification', ...)
+        //   assertCount(2, $result['data']['approval']) / assertCount(1, $result['data']['notification'])
+        // —— 那是"全量设计都吐、processDefineId 给 null"的旧形状，前端挡不住 null，故取消。
         $this->facade->flow('processDesign/save', ['name' => 'leave', 'type' => 'approval', 'displayName' => '请假']);
         $this->facade->flow('processDesign/save', ['name' => 'purchase', 'type' => 'approval', 'displayName' => '采购']);
         $this->facade->flow('processDesign/save', ['name' => 'notify', 'type' => 'notification', 'displayName' => '通知']);
+        $undeployed = $this->facade->flow('processDesign/listByType');
+        $this->assertEquals(0, $undeployed['code']);
+        $this->assertSame([], $undeployed['data'], '未发布设计不出出口，空组也不建键: ' . json_encode($undeployed['data'], JSON_UNESCAPED_UNICODE));
+
+        // 发布后即可见，且按 type 分组
+        $this->saveAndDeploy('leave2', 'approval', '请假2');
+        $this->saveAndDeploy('purchase2', 'approval', '采购2');
+        $this->saveAndDeploy('notify2', 'notification', '通知2');
 
         $result = $this->facade->flow('processDesign/listByType');
         $this->assertEquals(0, $result['code']);
         $this->assertArrayHasKey('approval', $result['data']);
         $this->assertArrayHasKey('notification', $result['data']);
+        // 未发布的 leave/purchase/notify 不进 approval/notification 组
         $this->assertCount(2, $result['data']['approval']);
         $this->assertCount(1, $result['data']['notification']);
+        $this->assertSame('leave2', $result['data']['approval'][0]['name']);
+        $this->assertSame('purchase2', $result['data']['approval'][1]['name']);
+        $this->assertSame('notify2', $result['data']['notification'][0]['name']);
     }
 
     /**
-     * issues/81：listByType items 必含 processDefineState（前端发起按钮硬依赖），取值随定义 state 联动。
-     * 场景 A：deploy → 定义 state=1 → 可发起；场景 B：upAndDown 禁用 → state=0 → 前端置灰。
+     * issues/81 + issues/261：listByType items 必含 processDefineState，且出口只吐**可发起**项。
+     * 场景 A：deploy → 定义 state=1 → 可发起；场景 B（issues/261 改判）：唯一版被 upAndDown 禁用
+     * → 该设计整条不再出现（旧形状是"仍出现且 processDefineState=0 让前端置灰"，
+     *   而前端只有 processDefineState !== 0 一道过滤，挡不住未发布项的 null，坏卡片露出）。
      */
     public function testDesignListByTypeProcessDefineState(): void
     {
@@ -388,13 +436,72 @@ class JeeflowFacadeExtTest extends TestCase
         $this->assertSame((string) $defineId, (string) $itemA['processDefineId']);
         $this->assertSame(1, (int) $itemA['processDefineState'], '启用定义 processDefineState 应为 1: ' . json_encode($itemA, JSON_UNESCAPED_UNICODE));
 
-        // 场景 B：upAndDown 禁用 → processDefineState=0（前端置灰）
+        // 场景 B（issues/261 改判）：唯一一版禁用 ⇒ item 不出现，而不是"出现且 state=0"
+        // 旧期望（原样留档）：
+        //   $itemB = $this->listByTypeItem($rB['data'], 'simple');
+        //   $this->assertSame(0, (int) $itemB['processDefineState'], '禁用定义 processDefineState 应为 0: ...');
         $ud = $this->facade->flow('processDefine/upAndDown', ['id' => $defineId, 'opType' => 0]);
         $this->assertEquals(0, $ud['code']);
         $rB = $this->facade->flow('processDesign/listByType');
         $this->assertEquals(0, $rB['code']);
-        $itemB = $this->listByTypeItem($rB['data'], 'simple');
-        $this->assertSame(0, (int) $itemB['processDefineState'], '禁用定义 processDefineState 应为 0: ' . json_encode($itemB, JSON_UNESCAPED_UNICODE));
+        $this->assertNull($this->listByTypeItemOrNull($rB['data'], 'simple'),
+            '唯一版禁用后 simple 不应再出现在 listByType 出口: ' . json_encode($rB['data'], JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * issues/261：listByType 只返回可发起的流程——未发布不出现、空组不建键、
+     * 「最新禁用＋更早启用」回落到更早的启用版（内置版 selectLastByName 先 state=1 再 order by version desc）。
+     * 形状基准＝Java 参考实现 testDesignListByTypeOnlyStartable261 ＋ spec 06 §processDesign/listByType。
+     */
+    public function testDesignListByTypeOnlyStartable261(): void
+    {
+        // ① 只有设计稿、从未发布 ⇒ item 与所在 type 组都不出现
+        $this->facade->flow('processDesign/save', ['name' => 'gone261', 'type' => 't261none', 'displayName' => '未发布261']);
+        // ② 唯一一版且被禁用 ⇒ 同样不出现
+        [, $offDefine] = $this->saveAndDeploy('off261', 't261off', '唯一版禁用261');
+        $this->assertEquals(0, $this->facade->flow('processDefine/upAndDown', ['id' => $offDefine, 'opType' => 0])['code']);
+        // ③ 同一设计发布两版：v1 启用、v2 禁用 ⇒ 应回落到 v1
+        [$fallDesign, $v1] = $this->saveAndDeploy('fall261', 't261fall', '回落261');
+        $deploy2 = $this->facade->flow('processDesign/deploy', ['id' => $fallDesign]);
+        $this->assertEquals(0, $deploy2['code']);
+        $v2 = (string) $deploy2['data']['processDefineId'];
+        $this->assertNotSame($v1, $v2, '两次 deploy 应生成两个定义行');
+        $this->assertEquals(0, $this->facade->flow('processDefine/upAndDown', ['id' => $v2, 'opType' => 0])['code']);
+
+        $r = $this->facade->flow('processDesign/listByType');
+        $this->assertEquals(0, $r['code']);
+        $data = $r['data'];
+        // ① 未发布：item 不出现在任何组，且它的 type 组也不出现
+        $this->assertNull($this->listByTypeItemOrNull($data, 'gone261'), '未发布设计不应出现在出口: ' . json_encode($data, JSON_UNESCAPED_UNICODE));
+        $this->assertArrayNotHasKey('t261none', $data, '未发布设计的分组不应出现: ' . implode(',', array_keys($data)));
+        // ② 唯一版禁用：同样整组不出现
+        $this->assertNull($this->listByTypeItemOrNull($data, 'off261'), '唯一版禁用的设计不应出现在出口: ' . json_encode($data, JSON_UNESCAPED_UNICODE));
+        $this->assertArrayNotHasKey('t261off', $data, '唯一版禁用的分组不应出现: ' . implode(',', array_keys($data)));
+        // ③ 回落到更早的启用版
+        $this->assertArrayHasKey('t261fall', $data, '回落分组应存在: ' . implode(',', array_keys($data)));
+        $this->assertCount(1, $data['t261fall']);
+        $this->assertSame((string) $v1, (string) $data['t261fall'][0]['processDefineId'], '最新禁用时应回落到更早的启用版');
+        $this->assertSame(1, (int) $data['t261fall'][0]['processDefineState']);
+        // 全表不变式：出口的每条 item 都可直接发起
+        foreach ($data as $items) {
+            foreach ($items as $it) {
+                $this->assertNotEmpty($it['processDefineId'], 'processDefineId 不允许为 null（前端点进去必失败）: ' . json_encode($it, JSON_UNESCAPED_UNICODE));
+                $this->assertSame(1, (int) $it['processDefineState'], 'processDefineState 恒为 1: ' . json_encode($it, JSON_UNESCAPED_UNICODE));
+            }
+        }
+    }
+
+    /** listByType 出口里跨全部分组按 design name 取 item，取不到返回 null（issues/261 负向断言用） */
+    private function listByTypeItemOrNull(array $data, string $name): ?array
+    {
+        foreach ($data as $items) {
+            foreach ($items as $item) {
+                if (($item['name'] ?? '') === $name) {
+                    return $item;
+                }
+            }
+        }
+        return null;
     }
 
     /** listByType 出口里按 design name 取 item（approval 分组） */
