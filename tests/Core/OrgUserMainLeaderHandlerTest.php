@@ -10,8 +10,11 @@ use Jeeflow\Core\Execution;
 use Jeeflow\Core\Handler\AssignmentHandlerRegistry;
 use Jeeflow\Core\Handler\Builtin\ApplicantDeptLeaderAssignmentHandler;
 use Jeeflow\Core\Handler\Builtin\ApplicantDeptMainLeaderAssignmentHandler;
+use Jeeflow\Core\Handler\Builtin\DeptLeaderAssignmentHandler;
 use Jeeflow\Core\Handler\Builtin\DeptMainLeaderAssignmentHandler;
 use Jeeflow\Core\Handler\Builtin\TaskRoleAssigneeHandler;
+use Jeeflow\Core\Metadata\HandlerMeta;
+use Jeeflow\Core\Metadata\HandlerRegistry;
 use Jeeflow\Core\Model\TaskModel;
 use Jeeflow\Core\ServiceContext;
 use Jeeflow\Core\Spi\OrgUserProviderInterface;
@@ -159,12 +162,7 @@ final class OrgUserMainLeaderHandlerTest extends TestCase
     }
 
     /**
-     * 本轮的根因判据：P0-2 那三枚必须开箱可解析。
-     *
-     * 判据只钉本轮补的三枚，不铺成全量不变量——全量核对会当场红出两枚**既有**缺口
-     * （`OrgUserAssignmentHandlers$ApplicantDeptLeaderAssignmentHandler` 引擎里有类但没
-     * `REGISTRATION_NAME`、也没进注册表；`$DeptLeaderAssignmentHandler` 引擎根本没有类，
-     * 由集成壳自建），那属另一轮的活，不在 P0-2 范围里混做。
+     * P0-2 那三枚开箱可解析。
      */
     public function testTheThreeP0TwoHandlersResolveFromRegistry(): void
     {
@@ -178,6 +176,64 @@ final class OrgUserMainLeaderHandlerTest extends TestCase
             $this->assertInstanceOf($expected, $registry->resolve($fqcn),
                 $fqcn . ' 解析不到 ⇒ 运行时静默跳过、任务无办理人');
         }
+    }
+
+    /**
+     * 第五轮 T2 把它升成**不变量**：元数据宣称的 org 系每一枚都必须开箱可解析。
+     *
+     * 第三轮时这条会红出两枚经理版（Applicant 版有类但缺 REGISTRATION_NAME、
+     * DeptLeader 版连类都没有），当时按"不在 P0-2 范围里混做"留到本轮补齐。
+     * 补齐后改为全量核对——"元数据宣称＝运行时可解析"从此是硬约束，
+     * 再加 org handler 忘了注册会当场红，而不是等集成方踩静默跳过。
+     */
+    public function testEveryOrgHandlerDeclaredInMetadataIsResolvable(): void
+    {
+        $registry = new AssignmentHandlerRegistry();
+        $metas = (new HandlerRegistry())->listHandlers('AssignmentHandler');
+
+        $orgMetas = array_values(array_filter(
+            $metas,
+            fn (HandlerMeta $m) => str_contains($m->className, 'OrgUserAssignmentHandlers$'),
+        ));
+        $this->assertGreaterThan(0, count($orgMetas), '元数据里应至少有 org 系 handler');
+
+        $unresolvable = [];
+        foreach ($orgMetas as $meta) {
+            if ($registry->resolve($meta->className) === null) {
+                $unresolvable[] = $meta->className;
+            }
+        }
+        $this->assertSame([], $unresolvable,
+            '元数据宣称支持但注册表解析不到 ⇒ 不自行注册的集成会踩静默跳过（任务无办理人）');
+    }
+
+    /** 经理版两枚的取人语义：取部门经理（findDeptLeaders），不是分管领导 */
+    public function testManagerVersionsTakeDeptLeadersNotMainLeaders(): void
+    {
+        $applicantExecution = $this->execution(operator: 'u9', applicant: 'u1');
+        $this->assertSame('leaderA', (new ApplicantDeptLeaderAssignmentHandler())->assign($applicantExecution));
+        $this->assertSame(['deptA'], $this->org->leaderCalls);
+        $this->assertSame([], $this->org->mainLeaderCalls, '经理版不得误查分管领导');
+
+        // 当前用户版取操作人的部门（u9 → deptB），与发起人版互为对照
+        $operatorExecution = $this->execution(operator: 'u9', applicant: 'u1');
+        $this->assertSame('leaderB', (new DeptLeaderAssignmentHandler())->assign($operatorExecution));
+        $this->assertSame(['deptA', 'deptB'], $this->org->leaderCalls);
+    }
+
+    /** 经理版两枚的空值腿与缺 SPI 腿（与分管领导版同构） */
+    public function testManagerVersionsHandleEmptyAndMissingProvider(): void
+    {
+        $noInstance = new Execution();
+        $noInstance->setArgs(FlowData::create());
+        $this->assertNull((new ApplicantDeptLeaderAssignmentHandler())->assign($noInstance));
+
+        $noOperator = new Execution();
+        $noOperator->setArgs(FlowData::create());
+        $this->assertNull((new DeptLeaderAssignmentHandler())->assign($noOperator));
+
+        ServiceContext::remove(OrgUserProviderInterface::class);
+        $this->assertNull((new DeptLeaderAssignmentHandler())->assign($this->execution(operator: 'u9')));
     }
 
     private function execution(

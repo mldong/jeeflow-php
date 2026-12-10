@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Jeeflow\Core\Handler;
 
+use Jeeflow\Core\Handler\Builtin\ApplicantDeptLeaderAssignmentHandler;
 use Jeeflow\Core\Handler\Builtin\ApplicantDeptMainLeaderAssignmentHandler;
+use Jeeflow\Core\Handler\Builtin\DeptLeaderAssignmentHandler;
 use Jeeflow\Core\Handler\Builtin\DeptMainLeaderAssignmentHandler;
 use Jeeflow\Core\Handler\Builtin\FormPostAssignmentHandler;
 use Jeeflow\Core\Handler\Builtin\OperatorAssignmentHandler;
@@ -36,6 +38,12 @@ class AssignmentHandlerRegistry
         $this->register(ApplicantDeptMainLeaderAssignmentHandler::REGISTRATION_NAME, new ApplicantDeptMainLeaderAssignmentHandler());
         $this->register(DeptMainLeaderAssignmentHandler::REGISTRATION_NAME, new DeptMainLeaderAssignmentHandler());
         $this->register(TaskRoleAssigneeHandler::REGISTRATION_NAME, new TaskRoleAssigneeHandler());
+        // 部门经理两枚（issues 第五轮 T2）：与上面三枚同一类缺口——元数据同样宣称支持，
+        // 引擎却解析不到（Applicant 版有类但缺 REGISTRATION_NAME；DeptLeader 版连类都没有）。
+        // Laravel 壳与 OA 自己注册了所以不咬人，但任何不自行注册的 PHP 集成都会踩
+        // 与 P0-2 一样的静默跳过。开箱注册补齐，让"元数据宣称＝运行时可解析"成为不变量。
+        $this->register(ApplicantDeptLeaderAssignmentHandler::REGISTRATION_NAME, new ApplicantDeptLeaderAssignmentHandler());
+        $this->register(DeptLeaderAssignmentHandler::REGISTRATION_NAME, new DeptLeaderAssignmentHandler());
     }
 
     public function register(string $name, AssignmentHandlerInterface $handler): void

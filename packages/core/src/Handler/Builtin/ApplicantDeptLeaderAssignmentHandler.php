@@ -18,6 +18,9 @@ use Jeeflow\Core\Spi\UserProviderInterface;
  */
 class ApplicantDeptLeaderAssignmentHandler implements AssignmentHandlerInterface
 {
+    /** 跨语言流程定义使用的 Java 全限定注册名。 */
+    public const REGISTRATION_NAME = 'com.mldong.jeeflow.interceptor.impl.OrgUserAssignmentHandlers$ApplicantDeptLeaderAssignmentHandler';
+
     public function assign(Execution $execution): ?string
     {
         $applicant = $execution->getProcessInstance()?->getOperator();
